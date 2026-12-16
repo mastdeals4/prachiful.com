@@ -5,7 +5,7 @@ import {
   useLocation,
 } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { BookOpen, ArrowRight } from "lucide-react";
+import { BookOpen, ArrowRight, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHero } from "@/components/prachi/PageHero";
 import { MotionSection } from "@/components/prachi/Motion";
@@ -58,11 +58,14 @@ function BlogPage() {
   // article cards; refreshed live from the central CMS in the browser.
   const [posts, setPosts] = useState<CentralBlogPost[]>(prerenderPosts);
   const [loading, setLoading] = useState(prerenderPosts.length === 0);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     async function load() {
       const centralUrl = import.meta.env.VITE_CENTRAL_CONTENT_SUPABASE_URL;
       if (!centralUrl || centralUrl.includes("placeholder")) {
+        // CMS not configured — a connection problem, not an empty blog.
+        setLoadError(true);
         setLoading(false);
         return;
       }
@@ -71,7 +74,11 @@ function BlogPage() {
         .select("*")
         .order("published_at", { ascending: false });
 
-      if (!error && data) setPosts(data);
+      if (error) {
+        setLoadError(true);
+      } else if (data) {
+        setPosts(data);
+      }
       setLoading(false);
     }
     load();
@@ -106,7 +113,31 @@ function BlogPage() {
             </div>
           )}
 
-          {!loading && posts.length === 0 && (
+          {!loading && loadError && (
+            <div className="mx-auto max-w-xl rounded-2xl border border-border bg-warm p-10 text-center">
+              <TriangleAlert className="mx-auto mb-4 h-8 w-8 text-accent" />
+              <p className="pf-eyebrow pf-eyebrow-center mb-3">
+                Connection issue
+              </p>
+              <h2 className="font-heading text-2xl font-light text-foreground">
+                We couldn't load the articles
+              </h2>
+              <p className="pf-body mt-3">
+                Something went wrong while connecting to the content library.
+                Please try again in a moment.
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <Button asChild variant="hero">
+                  <a href="/blog">Try Again</a>
+                </Button>
+                <Button asChild variant="porcelain">
+                  <Link to="/contact">Contact Prachi</Link>
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!loading && !loadError && posts.length === 0 && (
             <div className="mx-auto max-w-xl rounded-2xl border border-border bg-warm p-10 text-center">
               <BookOpen className="mx-auto mb-4 h-8 w-8 text-accent" />
               <p className="pf-eyebrow pf-eyebrow-center mb-3">Coming soon</p>
