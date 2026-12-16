@@ -1,14 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
 import { services } from "@/components/prachi/site-data";
-import { supabase } from "@/lib/supabase";
+import { centralContent } from "@/lib/centralContent";
 
 const BASE_URL = "https://prachifulfagar.com";
 
 interface SitemapEntry {
   path: string;
   lastmod?: string;
-  changefreq?: "always" | "hourly" | "daily" | "weekly" | "monthly" | "yearly" | "never";
+  changefreq?:
+    "always" | "hourly" | "daily" | "weekly" | "monthly" | "yearly" | "never";
   priority?: string;
 }
 
@@ -26,18 +27,24 @@ export const Route = createFileRoute("/sitemap.xml")({
         ];
 
         for (const s of services) {
-          entries.push({ path: `/services/${s.slug}`, changefreq: "monthly", priority: "0.7" });
+          entries.push({
+            path: `/services/${s.slug}`,
+            changefreq: "monthly",
+            priority: "0.7",
+          });
         }
 
         try {
-          const { data: posts } = await supabase
-            .from("vp_blog_posts")
-            .select("slug, updated_at")
-            .eq("published", true);
+          // The view only exposes published posts, so no filter is needed.
+          const { data: posts } = await centralContent
+            .from("public_blog_prachi")
+            .select("slug, updated_at");
           for (const p of posts ?? []) {
             entries.push({
               path: `/blog/${p.slug}`,
-              lastmod: p.updated_at ? new Date(p.updated_at).toISOString() : undefined,
+              lastmod: p.updated_at
+                ? new Date(p.updated_at).toISOString()
+                : undefined,
               changefreq: "monthly",
               priority: "0.6",
             });
@@ -51,7 +58,9 @@ export const Route = createFileRoute("/sitemap.xml")({
             `  <url>`,
             `    <loc>${BASE_URL}${e.path}</loc>`,
             e.lastmod ? `    <lastmod>${e.lastmod}</lastmod>` : null,
-            e.changefreq ? `    <changefreq>${e.changefreq}</changefreq>` : null,
+            e.changefreq
+              ? `    <changefreq>${e.changefreq}</changefreq>`
+              : null,
             e.priority ? `    <priority>${e.priority}</priority>` : null,
             `  </url>`,
           ]

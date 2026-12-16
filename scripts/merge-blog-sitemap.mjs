@@ -18,24 +18,25 @@ if (existsSync(".env")) {
 const BASE_URL = "https://prachifulfagar.com";
 const sitemapPath = "dist/sitemap.xml";
 
-const supabaseUrl = process.env.VITE_SUPABASE_URL;
+const supabaseUrl = process.env.VITE_CENTRAL_CONTENT_SUPABASE_URL;
 const supabaseKey =
+  process.env.VITE_CENTRAL_CONTENT_SUPABASE_ANON_KEY ||
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   process.env.VITE_SUPABASE_ANON_KEY;
 
 if (!supabaseUrl || !supabaseKey || !existsSync(sitemapPath)) {
   console.log(
-    "[sitemap-merge] Skipped (no Supabase env or no sitemap output).",
+    "[sitemap-merge] Skipped (no central CMS env or no sitemap output).",
   );
   process.exit(0);
 }
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
+// The view only exposes published posts, so no filter is needed.
 const { data: posts, error } = await supabase
-  .from("vp_blog_posts")
-  .select("slug, updated_at")
-  .eq("published", true);
+  .from("public_blog_prachi")
+  .select("slug, updated_at");
 
 if (error) {
   console.warn(
