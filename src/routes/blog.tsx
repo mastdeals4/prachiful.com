@@ -1,10 +1,16 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  Outlet,
+  useLocation,
+} from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { BookOpen, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHero } from "@/components/prachi/PageHero";
 import { MotionSection } from "@/components/prachi/Motion";
 import { centralContent, type CentralBlogPost } from "@/lib/centralContent";
+import { prerenderPosts } from "@/generated/blogPrerender";
 
 export const Route = createFileRoute("/blog")({
   head: () => ({
@@ -47,8 +53,11 @@ function formatDate(iso: string | null): string {
 }
 
 function BlogPage() {
-  const [posts, setPosts] = useState<CentralBlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
+  const location = useLocation();
+  // Seeded from build-time fetch so the prerendered HTML already contains the
+  // article cards; refreshed live from the central CMS in the browser.
+  const [posts, setPosts] = useState<CentralBlogPost[]>(prerenderPosts);
+  const [loading, setLoading] = useState(prerenderPosts.length === 0);
 
   useEffect(() => {
     async function load() {
@@ -62,11 +71,17 @@ function BlogPage() {
         .select("*")
         .order("published_at", { ascending: false });
 
-      if (!error) setPosts(data || []);
+      if (!error && data) setPosts(data);
       setLoading(false);
     }
     load();
   }, []);
+
+  // Article pages (/blog/$slug) are children of this route — render them via
+  // the outlet instead of the listing (same pattern as the services layout).
+  if (location.pathname !== "/blog") {
+    return <Outlet />;
+  }
 
   return (
     <>

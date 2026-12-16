@@ -5,14 +5,21 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { ArrowLeft, Clock, Calendar } from "lucide-react";
+import DOMPurify from "isomorphic-dompurify";
 import { Button } from "@/components/ui/button";
 import { MotionSection } from "@/components/prachi/Motion";
 import { centralContent, type CentralBlogPost } from "@/lib/centralContent";
+import { prerenderPosts, prerenderRedirects } from "@/generated/blogPrerender";
 import { whatsappUrl } from "@/components/prachi/site-data";
 
 const SITE_URL = "https://prachifulfagar.com";
 
 async function loadPost(slug: string): Promise<CentralBlogPost | null> {
+  // During build-time prerender, use the fetched CMS snapshot; in the browser,
+  // always go live so freshly published or edited articles show up immediately.
+  if (typeof window === "undefined") {
+    return prerenderPosts.find((p) => p.slug === slug) ?? null;
+  }
   const { data } = await centralContent
     .from("public_blog_prachi")
     .select("*")
@@ -27,15 +34,24 @@ export const Route = createFileRoute("/blog/$slug")({
     const post = await loadPost(params.slug);
     if (!post) {
       // Old slug? Permanently redirect to the new URL from the central CMS.
-      const { data: redir } = await centralContent
+      const redir = prerenderRedirects.find((r) => r.old_slug === params.slug);
+      if (redir) {
+        throw redirect({
+          to: "/blog/$slug",
+          params: { slug: redir.new_slug },
+          replace: true,
+          statusCode: 301,
+        });
+      }
+      const { data: liveRedir } = await centralContent
         .from("public_blog_redirects_prachi")
         .select("new_slug")
         .eq("old_slug", params.slug)
         .maybeSingle();
-      if (redir?.new_slug) {
+      if (liveRedir?.new_slug) {
         throw redirect({
           to: "/blog/$slug",
-          params: { slug: redir.new_slug },
+          params: { slug: liveRedir.new_slug },
           replace: true,
           statusCode: 301,
         });
@@ -87,38 +103,14 @@ export const Route = createFileRoute("/blog/$slug")({
 
 // Strip scripts, event handlers, javascript: URLs and iframes/objects from
 // CMS-provided HTML before it is rendered. Keeps headings, links, tables,
-// images, captions and formatting.
+// images, captions and formatting. Runs in the browser AND during build-time
+// prerendering (isomorphic-dompurify uses jsdom on the server side).
 function sanitizeArticleHtml(html: string): string {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-
-  for (const el of Array.from(
-    doc.querySelectorAll(
-      "script, style, iframe, frame, object, embed, link, base, form",
-    ),
-  )) {
-    el.remove();
-  }
-
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
-  const elements: Element[] = [];
-  while (walker.nextNode()) elements.push(walker.currentNode as Element);
-
-  for (const el of elements) {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      const value = attr.value.trim().toLowerCase();
-      if (
-        name.startsWith("on") ||
-        ((name === "href" || name === "src" || name === "xlink:href") &&
-          (value.startsWith("javascript:") ||
-            value.startsWith("data:text/html")))
-      ) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  }
-
-  return doc.body.innerHTML;
+  return DOMPurify.sanitize(html, {
+    FORBID_TAGS: ["style", "form", "input", "textarea", "button"],
+    FORBID_ATTR: ["style"],
+    ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|tel:|\/|#)/i,
+  });
 }
 
 function BlogPostPage() {
@@ -126,7 +118,13 @@ function BlogPostPage() {
   const safeHtml = sanitizeArticleHtml(post.content_html || "");
   const faqs = post.faq_json ?? [];
 
-  const articleSchema = post.schema_json ?? {
+  // The CMS defaults schema_json to an empty object — only trust it when it
+  // actually carries content, otherwise build the Article schema ourselves.
+  const cmsSchema =
+    post.schema_json && Object.keys(post.schema_json).length > 0
+      ? post.schema_json
+      : null;
+  const articleSchema = cmsSchema ?? {
     "@context": "https://schema.org",
     "@type": "Article",
     headline: post.title,

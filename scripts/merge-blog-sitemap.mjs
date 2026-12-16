@@ -4,7 +4,15 @@
 // Runs only when Supabase env vars are present; the build-time sitemap of
 // static routes is left untouched otherwise.
 import { createClient } from "@supabase/supabase-js";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
+import { join, relative } from "node:path";
 
 // Load .env (plain Node doesn't read it automatically).
 if (existsSync(".env")) {
@@ -16,7 +24,9 @@ if (existsSync(".env")) {
 }
 
 const BASE_URL = "https://prachifulfagar.com";
+const distDir = "dist";
 const sitemapPath = "dist/sitemap.xml";
+const redirectsDataPath = "src/generated/blogPrerender.json";
 
 const supabaseUrl = process.env.VITE_CENTRAL_CONTENT_SUPABASE_URL;
 const supabaseKey =
@@ -79,3 +89,61 @@ writeFileSync(sitemapPath, xml);
 console.log(
   `[sitemap-merge] Added ${posts.length - existingSlugs.size} published blog URL(s) to sitemap.`,
 );
+
+// Static permanent-redirect pages for old slugs. Real files are served before
+// the SPA fallback rule, and a meta-refresh + canonical point crawlers at the
+// new URL (static hosting cannot emit true 301 status codes).
+if (existsSync(redirectsDataPath)) {
+  const { redirects } = JSON.parse(readFileSync(redirectsDataPath, "utf8"));
+  let made = 0;
+  for (const r of redirects) {
+    if (!r?.old_slug || !r?.new_slug) continue;
+    const target = `${BASE_URL}/blog/${r.new_slug}`;
+    const dir = `dist/blog/${r.old_slug}`;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      `${dir}/index.html`,
+      `<!DOCTYPE html><html><head><title>Redirecting…</title><link rel="canonical" href="${target}"><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=${target}"></head><body>This article has moved. <a href="${target}">Continue to the article</a>.</body></html>`,
+    );
+    made++;
+  }
+  if (made)
+    console.log(`[sitemap-merge] Wrote ${made} old-slug redirect page(s).`);
+}
+
+// Nested routes emit TWO canonical links (parent's + their own), which confuses
+// search engines. Keep only the canonical matching this page's own URL — for
+// the SPA shell keep the domain root.
+function fixCanonicals(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      fixCanonicals(p);
+    } else if (entry.name.endsWith(".html")) {
+      let html = readFileSync(p, "utf8");
+      const pagePath = relative(distDir, p)
+        .replace(/\\/g, "/")
+        .replace(/\/index\.html$/, "")
+        .replace(/index\.html$/, "");
+      const expected =
+        pagePath === "" || pagePath === "/"
+          ? `${BASE_URL}/`
+          : `${BASE_URL}/${pagePath}`;
+      const matches = [
+        ...html.matchAll(/<link rel="canonical" href="([^"]*)"\s*\/?>/g),
+      ];
+      if (matches.length > 1) {
+        const keep =
+          matches.find((m) => m[1] === expected) || matches[matches.length - 1];
+        // Drop every canonical that is not the page's own (last one wins).
+        for (const m of matches) {
+          if (m !== keep) html = html.replace(m[0], "");
+        }
+        writeFileSync(p, html);
+      }
+    }
+  }
+}
+
+fixCanonicals(distDir);
+console.log("[sitemap-merge] Canonical links verified across all pages.");
