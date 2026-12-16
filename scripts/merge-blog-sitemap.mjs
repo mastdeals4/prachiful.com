@@ -52,53 +52,54 @@ if (error) {
   console.warn(
     `[sitemap-merge] Could not fetch published posts: ${error.message}`,
   );
-  process.exit(0);
-}
+} else if (posts?.length) {
+  let xml = readFileSync(sitemapPath, "utf8");
+  const today = new Date().toISOString().split("T")[0];
+  const existingSlugs = new Set();
 
-if (!posts?.length) {
-  console.log("[sitemap-merge] No published posts; sitemap unchanged.");
-  process.exit(0);
-}
-
-let xml = readFileSync(sitemapPath, "utf8");
-const today = new Date().toISOString().split("T")[0];
-const existingSlugs = new Set();
-
-for (const post of posts) {
-  // Avoid duplicates if a /blog/<slug> entry ever appears in the base sitemap.
-  if (xml.includes(`<loc>${BASE_URL}/blog/${post.slug}</loc>`)) {
-    existingSlugs.add(post.slug);
-    continue;
-  }
-  const lastmod = post.updated_at
-    ? new Date(post.updated_at).toISOString().split("T")[0]
-    : today;
-  xml = xml.replace(
-    "</urlset>",
-    `  <url>
+  for (const post of posts) {
+    // Avoid duplicates if a /blog/<slug> entry ever appears in the base sitemap.
+    if (xml.includes(`<loc>${BASE_URL}/blog/${post.slug}</loc>`)) {
+      existingSlugs.add(post.slug);
+      continue;
+    }
+    const lastmod = post.updated_at
+      ? new Date(post.updated_at).toISOString().split("T")[0]
+      : today;
+    xml = xml.replace(
+      "</urlset>",
+      `  <url>
     <loc>${BASE_URL}/blog/${post.slug}</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
 </urlset>`,
+    );
+  }
+
+  writeFileSync(sitemapPath, xml);
+  console.log(
+    `[sitemap-merge] Added ${posts.length - existingSlugs.size} published blog URL(s) to sitemap.`,
   );
+} else {
+  console.log("[sitemap-merge] No published posts; sitemap unchanged.");
 }
 
-writeFileSync(sitemapPath, xml);
-console.log(
-  `[sitemap-merge] Added ${posts.length - existingSlugs.size} published blog URL(s) to sitemap.`,
-);
-
-// Static permanent-redirect pages for old slugs. Real files are served before
-// the SPA fallback rule, and a meta-refresh + canonical point crawlers at the
-// new URL (static hosting cannot emit true 301 status codes).
+// Static redirect handling for old slugs, two layers:
+// 1. Genuine HTTP 301 redirect rules prepended to dist/_redirects (real status
+//    codes wherever the host honours redirect rules — specific rules are
+//    evaluated before the catch-all SPA fallback).
+// 2. A fallback page per old slug (meta refresh + canonical) for hosts that
+//    ignore redirect rules; real files are served before the SPA fallback.
 if (existsSync(redirectsDataPath)) {
   const { redirects } = JSON.parse(readFileSync(redirectsDataPath, "utf8"));
   let made = 0;
+  const rules = [];
   for (const r of redirects) {
     if (!r?.old_slug || !r?.new_slug) continue;
     const target = `${BASE_URL}/blog/${r.new_slug}`;
+    rules.push(`/blog/${r.old_slug}  ${target}  301`);
     const dir = `dist/blog/${r.old_slug}`;
     mkdirSync(dir, { recursive: true });
     writeFileSync(
@@ -107,8 +108,19 @@ if (existsSync(redirectsDataPath)) {
     );
     made++;
   }
-  if (made)
+  if (rules.length) {
+    const redirectsPath = "dist/_redirects";
+    const existing = existsSync(redirectsPath)
+      ? readFileSync(redirectsPath, "utf8")
+      : "";
+    // Specific rules must precede the catch-all "/* ... 200" fallback.
+    writeFileSync(redirectsPath, `${rules.join("\n")}\n${existing}`);
+    console.log(
+      `[sitemap-merge] Wrote ${made} old-slug redirect page(s) + ${rules.length} HTTP 301 rule(s).`,
+    );
+  } else if (made) {
     console.log(`[sitemap-merge] Wrote ${made} old-slug redirect page(s).`);
+  }
 }
 
 // Nested routes emit TWO canonical links (parent's + their own), which confuses
